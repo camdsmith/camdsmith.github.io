@@ -273,8 +273,6 @@ The device doesn't need to be on the network for the data to be recoverable. Phy
 
 ## 7. Safe Disposal
 
-**A factory reset does not wipe the eMMC.**
-
 The data partition that holds the WiFi password, cloud tokens, LiDAR maps, and Xiaomi account UID may not be touched by the device's reset function. There will also be cases where the device is unable to be factory reset (like this one).
 
 The safest approach is to physically disassemble the device and destroy the storage chip — this makes the data unrecoverable regardless of what software tools an attacker has available. These devices are not worth much on the second-hand market and your data is worth more than their resale value.

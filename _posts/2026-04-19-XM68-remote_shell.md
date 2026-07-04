@@ -24,7 +24,50 @@ The goal of my research was to deliberately ignore well-documented approaches, n
 
 This post documents that full chain — from physical teardown and SPI flash extraction, through firmware analysis and filesystem modification, to a bind shell listening on every boot. Every step is reproducible.
 
-## Attack Path Overview
+## Table of Contents
+
+1. [Attack Path Overview](#1-attack-path-overview)
+2. [Reconnaissance](#2-reconnaissance)
+3. [Device Teardown and Chip Identification](#3-device-teardown-and-chip-identification)
+   - [3.1 Physical Teardown](#31-physical-teardown)
+   - [3.2 Chip Identification](#32-chip-identification)
+4. [Firmware Extraction](#4-firmware-extraction)
+   - [4.1 Extracting with Flashrom](#41-extracting-with-flashrom)
+   - [4.2 Why Not Use the Clip?](#42-why-not-use-the-clip)
+5. [Firmware Unpacking with Binwalk](#5-firmware-unpacking-with-binwalk)
+6. [CramFS Unpacking](#6-cramfs-unpacking)
+   - [6.1 Building cramfs-tools](#61-building-cramfs-tools)
+   - [6.2 Extracting the Root Filesystem](#62-extracting-the-root-filesystem)
+7. [Confirming the Absence of Abusable Living off the Land (LOL) Binaries](#7-confirming-the-absence-of-abusable-living-off-the-land-lol-binaries)
+   - [7.1 Validating the Modification Pipeline: ICMP Canary](#71-validating-the-modification-pipeline-icmp-canary)
+     - [7.1.1 Injecting the Canary](#711-injecting-the-canary)
+     - [7.1.2 Repacking and Reflashing](#712-repacking-and-reflashing)
+     - [7.1.3 Proof of Execution](#713-proof-of-execution)
+8. [The Custom ARM Bind Shell](#8-the-custom-arm-bind-shell)
+   - [8.1 Design Constraints](#81-design-constraints)
+   - [8.2 bind.s](#82-binds)
+   - [8.3 Compilation](#83-compilation)
+   - [8.4 Testing the Binary with QEMU Before Flashing](#84-testing-the-binary-with-qemu-before-flashing)
+9. [Modifying the CramFS Root Filesystem](#9-modifying-the-cramfs-root-filesystem)
+   - [9.1 Modifying the Boot Script](#91-modifying-the-boot-script)
+10. [Repacking CramFS and Patching the Firmware Image](#10-repacking-cramfs-and-patching-the-firmware-image)
+    - [10.1 Repacking](#101-repacking)
+    - [10.2 Patching the Firmware Binary](#102-patching-the-firmware-binary)
+11. [Reflashing the Device](#11-reflashing-the-device)
+12. [Proof of Shell](#12-proof-of-shell)
+13. [Summary](#13-summary)
+14. [Mitigations](#14-mitigations)
+15. [Conclusion](#15-conclusion)
+16. [Appendices](#16-appendices)
+    - [16.1 Appendix A: U-Boot Console](#161-appendix-a-u-boot-console)
+    - [16.2 Environment Variables](#162-environment-variables)
+    - [16.3 Attempted UART Shell via bootargs](#163-attempted-uart-shell-via-bootargs)
+    - [16.4 Appendix B: Secondary CramFS File System](#164-appendix-b-secondary-cramfs-file-system)
+    - [16.5 Appendix C: Testing Public CVE](#165-appendix-c-testing-public-cve)
+
+---
+
+## 1. Attack Path Overview
 
 The high level attack path used in this post is outlined below:
 
@@ -66,7 +109,7 @@ flowchart LR
 
 ---
 
-## Reconnaissance
+## 2. Reconnaissance
 
 Before touching a screwdriver, the first step was to understand what the device was exposing over the network.
 
@@ -110,9 +153,9 @@ With a baseline of the camera's network services, I moved onto disassembling the
 
 ---
 
-## 1. Device Teardown and Chip Identification
+## 3. Device Teardown and Chip Identification
 
-### Physical Teardown
+### 3.1 Physical Teardown
 
 **Step 1.** Remove the four rear screws from the dome housing.
 
@@ -150,7 +193,7 @@ The removed PCBs are outlined below.
 ![Main PCB front](/assets/img/posts/XM68-remote-shell/teardown/005-main-pcb-front.png)
 ![Main PCB rear](/assets/img/posts/XM68-remote-shell/teardown/006-main-pcb-back.png)
 
-### Chip Identification
+### 3.2 Chip Identification
 
 Whilst the below list is not comprehensive, it covers the key chips of interest.
 
@@ -203,9 +246,9 @@ Whilst the below list is not comprehensive, it covers the key chips of interest.
 
 ---
 
-## 2. Firmware Extraction
+## 4. Firmware Extraction
 
-### Extracting with Flashrom
+### 4.1 Extracting with Flashrom
 
 With the device torn down and access gained to its circuit board and chips, the next stage of this approach was to extract the device's firmware.
 
@@ -220,7 +263,7 @@ The CH341A provides the following methods of attaching to the target flash stora
 
 Typically the chip clip is the commonly used approach to connect to a target chip due to being the least invasive method, providing an option for an inline read, reducing the need for de-soldering the target chip.
 
-### Why Not Use the Clip?
+### 4.2 Why Not Use the Clip?
 
 The initial approach was to use the CH341A programmer's included 8-pin SOIC clip to read the flash in-circuit. However, this failed as the CH341A drives 3.3 V on the VCC line back powering the camera's SoC through the flash's shared VCC rail. This pulls the chip into an undefined state and corrupts reads.
 
@@ -239,7 +282,7 @@ Flashrom detected the chip as "SFDP-capable chip" (8192 kB) and completed the re
 
 ---
 
-## 3. Firmware Unpacking with Binwalk
+## 5. Firmware Unpacking with Binwalk
 
 ```bash
 binwalk -e XM68.bin
@@ -503,8 +546,6 @@ WARNING: Extractor.execute failed to run external extractor 'jefferson -d 'jffs2
 
 </details>
 
-The flash partition layout was confirmed by U-Boot's `bootargs` environment variable:
-
 Based on the output of the `binwalk` command, the devices memory layout was:
 
 | Partition | Size    | Offset   | FS type  | Mount point   |
@@ -520,13 +561,13 @@ As outlined in the boot args variable, the cramfs file system is the root filesy
 
 ---
 
-## 4. CramFS Unpacking
+## 6. CramFS Unpacking
 
 With the root file system identified, an appropriate tool to unpack its contents was required.
 
 Binwalk's built-in cramfs extraction is unreliable for this image format, as outlined by the errors in running it to extract the contents of `1C0000.cramfs`. The correct tool is the `cramfs-tools` project maintained at [github.com/npitre/cramfs-tools](https://github.com/npitre/cramfs-tools).
 
-### Building cramfs-tools
+### 6.1 Building cramfs-tools
 
 To clone and build cramfs-tools, the following commands were run, which produced two binaries: `cramfsck` (extraction/verification) and `mkcramfs` (repacking).
 
@@ -538,7 +579,7 @@ make
 
 ![Cloning and building cramfs-tools](/assets/img/posts/XM68-remote-shell/blog/clone-cramfs-tools.png)
 
-### Extracting the Root Filesystem
+### 6.2 Extracting the Root Filesystem
 
 Using the built `cramfsck binary`, `1C0000.cramfs` was unpacked with the following command:
 
@@ -875,7 +916,7 @@ It is also worth noting the commented line `#::askfist:/bin/sh`. It would be int
 
 ---
 
-## 5. Confirming the Absence of abusable Living off the Land (LOL) Binaries
+## 7. Confirming the Absence of Abusable Living off the Land (LOL) Binaries
 
 A typical easy win when targeting IOT devices (for binding an interactive shell to a network port) is the abuse of (LOL) binaries such as netcat or telnet by adding a line to call them in boot scripts. It's fast, it works, and it requires no assembly knowledge.
 
@@ -929,11 +970,11 @@ This is where the project got interesting. These constraints ruled out every off
 
 ---
 
-## 5.5 Validating the Modification Pipeline: ICMP Canary
+### 7.1 Validating the Modification Pipeline: ICMP Canary
 
 Before investing time into writing and debugging a custom binary, the full `modify → repack → reflash → execute pipeline` needed to be validated end-to-end. The approach for testing the feasibility of this approach was as simple as possible. A single `ping` canary was added to `/etc/init.d/rcS` to confirm injections were actually run on boot. If the canary fires and ICMP messages are noted on the interface connected between the KALI VM and the XM68, the pipeline is sound and writing the bind shell is worth the effort.
 
-### Injecting the Canary
+### 7.1.1 Injecting the Canary
 
 To test commandline injection feasibility, two lines were added to `/etc/init.d/rcS` inside the extracted cramfs mount, with one near the top of the script (before `dnode` starts) and one after `netinit` brings the interface up:
 
@@ -954,7 +995,7 @@ netinit
 
 `192.168.1.8` is the attacker machine (the Kali VM) on the local network. A ping is the right canary here as it requires no extra binaries (BusyBox `ping` is already confirmed present), it produces a directly observable network traffic, and it cannot crash the boot sequence.
 
-### Repacking and Reflashing
+### 7.1.2 Repacking and Reflashing
 
 With the modified `etc/init.d/rcS` in place, the cramfs was repacked and spliced back into the firmware binary at the partition offset identified by binwalk (`0x1C0000`):
 
@@ -975,7 +1016,7 @@ After running these commands and reflashing the modified firmware to the SPI fla
 
 ![Removing the SPI flash](/assets/img/posts/XM68-remote-shell/firmware-extraction/removing-spi-flash.png)
 
-### Proof of Execution
+### 7.1.3 Proof of Execution
 
 On boot, the camera (`192.168.1.10`) immediately began pinging `192.168.1.8`. Captured on the attacker machine with tcpdump:
 
@@ -1007,17 +1048,17 @@ With the modification pipeline proven, the next step is writing the actual paylo
 
 ![Attaching to the CH341A breakout board](/assets/img/posts/XM68-remote-shell/firmware-extraction/attaching-spi-flash-to-breakout-board.jpg)
 
-## 6. The Custom ARM Bind Shell
+## 8. The Custom ARM Bind Shell
 
 With the Flash memory removed from the camera and ready for reprogramming, the next step was the creation of a custom ARM binary that could be leveraged to create a bind shell listener on the XM68, dropping clients into a root shell upon connection.
 
-### Design Constraints
+### 8.1 Design Constraints
 
 Writing ARM shellcode from scratch is not a common requirement in modern security research — most work targets higher-level attack surfaces where existing tooling handles payload delivery.
 
 With the assistance of AI models, the following Static ARM binary was created, compiled and tested.
 
-### bind.s
+### 8.2 bind.s
 
 The following section outlines the source code of the ARM assembly binary.
 
@@ -1145,7 +1186,7 @@ argv:
 
 With the source code of the binary completed, it was compiled using the following commands:
 
-### Compilation
+### 8.3 Compilation
 
 ```bash
 arm-linux-gnueabi-as -o bind.o bind.s
@@ -1174,7 +1215,7 @@ busybox: ELF 32-bit LSB executable, ARM, EABI5 version 1 (SYSV),
 
 ![file output confirming bind is a statically linked ARM ELF](/assets/img/posts/XM68-remote-shell/blog/file-bind.png)
 
-### Testing the Binary with QEMU Before Flashing
+### 8.4 Testing the Binary with QEMU Before Flashing
 
 Before adding the new `bind` shell binary to the camera there was a need to test it.
 
@@ -1214,9 +1255,9 @@ With local validation done, there was confidence to proceed to flashing, committ
 
 ---
 
-## 7. Modifying the CramFS Root Filesystem
+## 9. Modifying the CramFS Root Filesystem
 
-### Modifying the Boot Script
+### 9.1 Modifying the Boot Script
 
 In order to execute the custom `bind` binary, command injection was required to tell the camera to run it.
 
@@ -1279,9 +1320,9 @@ The persistent ping to `192.168.1.1` will provide confirmation that the modified
 
 ---
 
-## 8. Repacking CramFS and Patching the Firmware Image
+## 10. Repacking CramFS and Patching the Firmware Image
 
-### Repacking
+### 10.1 Repacking
 
 Now that the relevant modifications to the cramfs filesystem had been made (adding the `bind` binary to `/bin/` and the commandline injection to `/etc/init.d/rcS`), the next step was to repack it, ready for insertion into the camera's original firmware.
 
@@ -1302,7 +1343,7 @@ Next, a copy of the extracted firmware was made to repack with the implanted cra
 
 ![Copying the original firmware before patching](/assets/img/posts/XM68-remote-shell/blog/copying-the-original-firmware.png)
 
-### Patching the Firmware Binary
+### 10.2 Patching the Firmware Binary
 
 With the modified cramfs filesystem repacked and a copy of the devices original firmware made, `dd` was used to insert the modified cramfs file system into `XM68-modified` at the offset `0x1C0000` without overwriting other partitions within the bin file.
 
@@ -1319,7 +1360,7 @@ We now have a version of the camera's firmware that has been implanted with the 
 
 ---
 
-## 9. Reflashing the Device
+## 11. Reflashing the Device
 
 With the modified versions of the camera's firmware prepared (including the `bind` shell binary and command injection in `etc/init.d/rcS`), the Camera's SPI flash memory was connected to the Kali VM using the `ch341a`, and `XM68-modified.bin` was written back to it with the following command:
 
@@ -1341,7 +1382,7 @@ After writing the modified firmware to the flash IC it was re-soldered to the ca
 
 ---
 
-## 10. Proof of Shell
+## 12. Proof of Shell
 
 With the flash chip resoldered to the board, it was connected to the Kali VM via a USB ethernet adapter (`eth1`), which was configured as follows:
 
@@ -1397,7 +1438,7 @@ Now that port 4444 was observed, the following attempt was made to connect to it
 
 ---
 
-## Summary
+## 13. Summary
 
 | Step                    | Technique                   | Tool                       |
 | ----------------------- | --------------------------- | -------------------------- |
@@ -1421,7 +1462,7 @@ The limited number of security features on this camera, and most likely other de
 
 ---
 
-## Mitigations
+## 14. Mitigations
 
 The following outlines some of the core issues found and fixes that could be applied to mitigate their impact.
 
@@ -1436,7 +1477,7 @@ None of these controls exist in the current firmware.
 
 ---
 
-## Conclusion
+## 15. Conclusion
 
 The XM68 is a capable camera for the price, offering cloud connectivity and a generally simple user experience at an affordable price. Despite this, the camera lacks crucial security features to prevent the execution of unsigned/verified code. Consumers should be conscious of these issues when purchasing such devices and weigh up their risk appetite before purchasing such a device.
 
@@ -1444,9 +1485,9 @@ It's no secret that cheap electronics don't prioritise security, focusing on a m
 
 ---
 
-## Appendices
+## 16. Appendices
 
-### Appendix A : U-Boot Console
+### 16.1 Appendix A: U-Boot Console
 
 #### UBoot connection
 
@@ -1535,7 +1576,7 @@ version - print monitor, compiler and linker version
 
 </details>
 
-### Environment Variables
+### 16.2 Environment Variables
 
 <details markdown="1">
 <summary>U-Boot printenv</summary>
@@ -1568,7 +1609,7 @@ Key observations:
 - **TFTP reflash commands** — `dr`, `du`, `dc`, `dw` etc. will fetch a firmware image from `serverip` over TFTP and write it directly to flash. Anyone who controls `192.168.1.107` on the same network can reflash any partition without touching the hardware.
 - **`bootcmd`** reads the kernel from flash and boots it with no CRC check.
 
-### Attempted UART Shell via bootargs
+### 16.3 Attempted UART Shell via bootargs
 
 Setting `init=/bin/sh` and re-running `bootcmd` gets close to a shell over UART, but the attempt caused a kernel panic — the argument was passed as a literal string including the unexpanded variable name, so the kernel received `"$bootargs init=/bin/sh"` rather than the expanded bootargs:
 
@@ -1588,7 +1629,7 @@ U-Boot> run bootcmd
 
 This path was not pursued further — the SPI flash approach was already working and the goal was firmware modification, not the fastest route to a prompt.
 
-### Appendix B: Secondary cramfs file system
+### 16.4 Appendix B: Secondary CramFS File System
 
 The output of the Binwalk command run on the extracted firmware shows a secondary cramfs file system at address `77000`, with its directory listing displayed below:
 
@@ -1596,7 +1637,7 @@ The output of the Binwalk command run on the extracted firmware shows a secondar
 
 `77000` is not the focus of this research, but there are some interesting configuration files in this partition.
 
-### Appendix C: Testing public CVE
+### 16.5 Appendix C: Testing Public CVE
 
 In addition to the research conducted in this report, the `CVE-2025-65857` exploitation was attempted, with the results listed below:
 

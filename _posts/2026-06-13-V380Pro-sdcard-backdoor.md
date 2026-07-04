@@ -1266,6 +1266,8 @@ netstat -tulpn
 
 ![post/assets/img/cmd_run_screenshots/recon_live_system_eight.png](/assets/img/posts/v380-pro-back-door/cmd_run_screenshots/recon_live_system_eight.png)
 
+> Note - port 2323 was added by me during my testing. It is an idential telnet listner to port 4444.
+
 | Port | Process | Notes |
 |------|---------|-------|
 | 23 | `telnetd` | Authenticated |
