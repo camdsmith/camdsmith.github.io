@@ -25,3 +25,12 @@ package-lock.json
 # Misc
 _sass/vendors
 assets/js/dist
+
+# Blog Agent — generated drafts stay local until reviewed and manually
+# moved/committed. Drafts may contain unredacted findings from in-progress
+# research and should never land in the public repo automatically.
+_drafts/
+tools/blog-agent/_out/
+__pycache__/
+*.pyc
+.pytest_cache/

@@ -8,12 +8,12 @@ mermaid: true
 author: "Cameron Smith"
 image:
   path: /assets/img/posts/wifi-range-extender/blog/aliexpress-listing.png
-  alt: "AliExpress listing photo advertising this range extender as WiFi 6, dual-band, 1200M"
+  alt: "AliExpress listing photo advertising this range extender as WiFi 6, dual-band, 300M"
 ---
 
-AliExpress had this "1200M WiFi 6" range extender going for $2 delivered, as part of some clearance promotion — six gain antennas, "2.4G 5G Dual-Band," all the buzzwords a 2026 buyer wants to see. No branding anywhere on the box or the unit itself, just a sticker on the back defaulting to `192.168.11.1`.
+I recently found that AliExpress had a WiFi range extender listed as "WiFi 6" and rated for 300M, going for $2 delivered as a first-purchase discount. No branding anywhere on the box or the unit itself, just a sticker on the back with basic configuration info about the device.
 
-What was actually running inside told a different story. The WiFi radio is a single 2.4GHz 802.11n chip — there's no 5GHz hardware in here at all, let alone WiFi 6 — sitting on top of a Linux kernel from 2009. And the root password isn't even hashed-and-hidden the way it's supposed to be: it's sitting in a comment, in plaintext, in `/etc/passwd`, right next to the hash it belongs to.
+What was actually running inside told a different story. The only WiFi radio I could find on the board is a single 2.4GHz 802.11n chip — no 5GHz hardware in sight, running on what looks like a Linux kernel from 2009. And the root password isn't even hashed-and-hidden the way it's supposed to be: it's sitting in a comment, in plaintext, in `/etc/passwd`, right next to the hash it belongs to.
 
 This post is a short one: cheap, no-name IoT hardware like this often ships with manufacturing and dev leftovers still baked in, and this device is as clean an example of that as I've come across. Here's how it was found.
 
@@ -72,7 +72,17 @@ flowchart LR
 
 ## 2. Reconnaissance
 
-Before touching a screwdriver, the first step was to see what the device exposed on the network:
+Before ripping the device apart, the first step was to see what the device exposed on the network.
+
+Connecting to the device was as simple as turning it on and connecting to the WiFi access point it spawns in configuration mode (called `Repeater_E6493C`):
+
+![List of nearby WiFi networks, with every network other than Repeater_E6493C blocked out](/assets/img/posts/wifi-range-extender/blog/wifi_scan.png)
+
+After connecting to the access point's WiFi, it assigned the connecting host the following IP:
+
+![NetworkManager connection details showing the assigned IP address, open security, and 2.4 GHz-only support](/assets/img/posts/wifi-range-extender/blog/wifi_settings.png)
+
+With an IP assigned, we could now scan the device using nmap to determine which ports were listening on its network interface, using its default IP of `192.168.11.1`:
 
 ```bash
 nmap 192.168.11.1
@@ -94,17 +104,21 @@ Nmap done: 1 IP address (1 host up) scanned in 1.88 seconds
 
 ![nmap scan of the device's default gateway address](/assets/img/posts/wifi-range-extender/reconnaissance/nmap_scan.png)
 
-A couple of things stand out immediately: telnet is open by default, and the gateway address reverse-resolves to `zrlogin.cn` — a hardcoded Chinese domain baked into the unit's local DNS response, and about the only hint anywhere on or in this device as to who actually built it.
+A couple of things stand out immediately: telnet is open by default, and the gateway address reverse-resolves to `zrlogin.cn` — what appears to be a hardcoded Chinese domain in the unit's local DNS response, and about the only hint I could find anywhere on or in this device as to who actually built it.
 
-Port 80 serves the web admin UI. Even with the language dropdown set to English, the page itself never actually translates:
+Port 80 serves the web admin UI.
 
 ![Web admin login page, still in Chinese despite the English language selector](/assets/img/posts/wifi-range-extender/reconnaissance/web_page.png)
 
 With a baseline of what the device exposes, the next step was disassembling it.
 
+Connecting telnet on port 23 resulted in a prompt for a username and password and the typical `admin`|`admin` combination and other common credential pairs did not work.
+
 ---
 
 ## 3. Device Teardown & Chip Identification
+
+The following section outlines how the device can be torn down to its main PCB.
 
 ### 3.1 Physical Teardown
 
@@ -116,7 +130,7 @@ With a baseline of what the device exposes, the next step was disassembling it.
 
 ![Case opened, power supply daughterboard separated from the main board](/assets/img/posts/wifi-range-extender/teardown/002_remove_power_connector.jpg)
 
-**Step 3.** Lift the main PCB clear, then use pliers to pinch each of the six antenna clips and free them from the housing.
+**Step 3.** Use pliers to pinch each of the six antenna clips and free them from the housing and then lift the main PCB clear.
 
 ![Main PCB partially removed, antennas still connected](/assets/img/posts/wifi-range-extender/teardown/003_disconnect_antennas.jpg)
 
@@ -124,62 +138,30 @@ With a baseline of what the device exposes, the next step was disassembling it.
 
 ![Main board fully removed from housing](/assets/img/posts/wifi-range-extender/teardown/004_board_out.jpg)
 
+### PCB overview
+
+### Front of Board
+
 The four ICs of interest — SoC, DRAM, WiFi radio, and flash — are highlighted on the top of the board:
 
 ![Top of the main PCB with the four key ICs highlighted](/assets/img/posts/wifi-range-extender/teardown/005_top_board.jpg)
 
-The reverse side is largely bare, just RJ45 shielding and a thermal pad under the SoC:
+### Rear of Board
+
+The reverse side is largely bare — just RJ45 shielding, a thermal pad under the SoC, and a couple of LEDs:
 
 ![Bottom of the main PCB](/assets/img/posts/wifi-range-extender/teardown/006_bottom_board.jpg)
 
 ### 3.2 Chip Identification
 
-<table>
-<thead>
-<tr>
-<th>Chip</th>
-<th>Photo</th>
-<th>Markings</th>
-<th>Pinout</th>
-<th>Description</th>
-<th>Datasheet</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>RTL8196E</strong><br/>MIPS SoC<br/>Realtek · QFP</td>
-<td><img src="/assets/img/posts/wifi-range-extender/chips/RTL8196E-G4112MG1_GG20.png" style="border: 3px solid #ff9800; border-radius: 4px; width: 180px;"/></td>
-<td><code>RTL8196E</code><br/><code>G412MG1</code><br/><code>GG20 TAIWAN</code></td>
-<td><img src="/assets/img/posts/wifi-range-extender/pinouts/RTL8196E-pinout.png" style="width: 180px;"/></td>
-<td>Realtek RLX (MIPS) SoC with an integrated 10/100 switch. Runs RLX Linux 2.0, kernel 2.6.30.9 — the target chip for this post's firmware extraction and root shell.</td>
-<td><a href="/assets/docs/RTL8196E-datasheet.PDF">RTL8196E (PDF)</a></td>
-</tr>
-<tr>
-<td><strong>K4T1G164QG-BCE7</strong><br/>DDR SDRAM<br/>Samsung</td>
-<td><img src="/assets/img/posts/wifi-range-extender/chips/SAMSUNG_K4T1G164QG-BCE7_EWDX02AAC.png" style="border: 3px solid #f44336; border-radius: 4px; width: 180px;"/></td>
-<td><code>SAMSUNG 416</code><br/><code>K4T1G164QG-BCE7</code><br/><code>EWDX02AAC</code></td>
-<td><img src="/assets/img/posts/wifi-range-extender/pinouts/K4T1G164QG-pinout.png" style="width: 180px;"/></td>
-<td>Samsung DDR SDRAM, the RTL8196E's working memory. Rated density comfortably covers the ~58 MB the running system reports as usable.</td>
-<td><a href="/assets/docs/SAMSUNG_K4T1G164QG-datasheet.pdf">K4T1G164QG (PDF)</a></td>
-</tr>
-<tr>
-<td><strong>RTL8192ER</strong><br/>802.11n WiFi radio<br/>Realtek · QFN</td>
-<td><img src="/assets/img/posts/wifi-range-extender/chips/RTL8192ER_DCJ28H2_GE04.png" style="border: 3px solid #2196f3; border-radius: 4px; width: 180px;"/></td>
-<td><code>RTL8192ER</code><br/><code>DCJ28H2</code><br/><code>GE04</code></td>
-<td><img src="/assets/img/posts/wifi-range-extender/pinouts/RTL8192-pinout.png" style="width: 180px;"/></td>
-<td>Discrete Realtek 802.11n WiFi radio, companion to the RTL8196E — drives `wlan0` / `wlan0-vxd` (the WPS virtual AP).</td>
-<td><a href="/assets/docs/RTL8192ER-Datasheet.PDF">RTL8192ER (PDF)</a></td>
-</tr>
-<tr>
-<td><strong>MX25L3206E</strong><br/>SPI NOR flash<br/>Macronix · SOIC-8</td>
-<td><img src="/assets/img/posts/wifi-range-extender/chips/MXIC_MX_25L3206E_M2I-12G_3X022900_K164576.png" style="border: 3px solid #fdd835; border-radius: 4px; width: 180px;"/></td>
-<td><code>MXIC MX</code><br/><code>25L3206E</code><br/><code>M2I-12G</code><br/><code>3X022900</code><br/><code>K164576</code></td>
-<td><img src="/assets/img/posts/wifi-range-extender/pinouts/MX_25L3206E-pinout.png" style="width: 180px;"/></td>
-<td>Macronix 32 Mbit (4 MB) SPI NOR flash, confirmed by flashrom's chip detection. Holds `mtd0` (bootloader + config + kernel, 1.19 MB) and `mtd1` (squashfs root, 2.81 MB, read-only).</td>
-<td><a href="/assets/docs/MX_25L3206E-Datasheet.PDF">MX25L3206E (PDF)</a></td>
-</tr>
-</tbody>
-</table>
+The following table outlines each chip on the board and their function:
+
+| Chip | Photo | Markings | Pinout | Description | Datasheet |
+|------|-------|----------|--------|--------------|-----------|
+| **RTL8196E**<br/>MIPS SoC<br/>Realtek · QFP | ![RTL8196E chip photo](/assets/img/posts/wifi-range-extender/chips/RTL8196E-G4112MG1_GG20.png){: style="border: 3px solid #ff9900; border-radius: 4px; width: 180px;"} | `RTL8196E`<br/>`G412MG1`<br/>`GG20 TAIWAN` | ![RTL8196E pinout diagram](/assets/img/posts/wifi-range-extender/pinouts/RTL8196E-pinout.png){: style="width: 180px;"} | Realtek RLX (MIPS) SoC with an integrated 10/100 switch. Runs RLX Linux 2.0, kernel 2.6.30.9 — the target chip for this post's firmware extraction and root shell. | *Not publicly available*<br/><span style="font-size: 0.85em; opacity: 0.7;">(Realtek, dev-partner NDA)</span> |
+| **K4T1G164QG-BCE7**<br/>DDR SDRAM<br/>Samsung | ![Samsung K4T1G164QG chip photo](/assets/img/posts/wifi-range-extender/chips/SAMSUNG_K4T1G164QG-BCE7_EWDX02AAC.png){: style="border: 3px solid #ff0000; border-radius: 4px; width: 180px;"} | `SAMSUNG 416`<br/>`K4T1G164QG-BCE7`<br/>`EWDX02AAC` | ![K4T1G164QG pinout diagram](/assets/img/posts/wifi-range-extender/pinouts/K4T1G164QG-pinout.png){: style="width: 180px;"} | Samsung DDR SDRAM, the RTL8196E's working memory. Rated density comfortably covers the ~58 MB the running system reports as usable. | [K4T1G164QG (PDF)](/assets/docs/SAMSUNG_K4T1G164QG-datasheet.pdf) |
+| **RTL8192ER**<br/>802.11n WiFi radio<br/>Realtek · QFN | ![RTL8192ER chip photo](/assets/img/posts/wifi-range-extender/chips/RTL8192ER_DCJ28H2_GE04.png){: style="border: 3px solid #0066ff; border-radius: 4px; width: 180px;"} | `RTL8192ER`<br/>`DCJ28H2`<br/>`GE04` | ![RTL8192ER pinout diagram](/assets/img/posts/wifi-range-extender/pinouts/RTL8192-pinout.png){: style="width: 180px;"} | Discrete Realtek 802.11n WiFi radio, companion to the RTL8196E — drives `wlan0` / `wlan0-vxd` (the WPS virtual AP). | *Not publicly available*<br/><span style="font-size: 0.85em; opacity: 0.7;">(Realtek, dev-partner NDA)</span> |
+| **MX25L3206E**<br/>SPI NOR flash<br/>Macronix · SOIC-8 | ![MX25L3206E chip photo](/assets/img/posts/wifi-range-extender/chips/MXIC_MX_25L3206E_M2I-12G_3X022900_K164576.png){: style="border: 3px solid #ffff00; border-radius: 4px; width: 180px;"} | `MXIC MX`<br/>`25L3206E`<br/>`M2I-12G`<br/>`3X022900`<br/>`K164576` | ![MX25L3206E pinout diagram](/assets/img/posts/wifi-range-extender/pinouts/MX_25L3206E-pinout.png){: style="width: 180px;"} | Macronix 32 Mbit (4 MB) SPI NOR flash, confirmed by flashrom's chip detection. Holds `mtd0` (bootloader + config + kernel, 1.19 MB) and `mtd1` (squashfs root, 2.81 MB, read-only). | [MX25L3206E (PDF)](/assets/docs/MX_25L3206E-Datasheet.PDF) |
 
 ---
 
@@ -187,7 +169,15 @@ The reverse side is largely bare, just RJ45 shielding and a thermal pad under th
 
 ### 4.1 Reading the Flash
 
-With the `MX25L3206E` identified, a CH341A — a low-cost USB programmer with native SPI support — was used to pull a full dump of the chip:
+With the `MX25L3206E` identified, it was removed from the range extender's PCB using a hot air gun:
+
+![Hot air rework tool desoldering the SOIC-8 flash chip from the board](/assets/img/posts/wifi-range-extender/blog/desoldering_flash_memory.png)
+
+The SPI flash chip was then placed in the caddy of a CH341A programmer (which has native SPI flash support) to pull a full dump of the chip:
+
+![MX25L3206E flash chip seated in a SOIC-8 test clip on the CH341A programmer](/assets/img/posts/wifi-range-extender/blog/reading_the_flash.png)
+
+With the flash memory seated in the programmer, the following command was run to extract its contents:
 
 ```bash
 sudo flashrom --programmer ch341a_spi -c "MX25L3206E/MX25L3208E" -r Firmware.bin
@@ -195,46 +185,19 @@ sudo flashrom --programmer ch341a_spi -c "MX25L3206E/MX25L3208E" -r Firmware.bin
 
 ![flashrom detecting and reading the MX25L3206E via CH341A](/assets/img/posts/wifi-range-extender/firmware-extraction/reading_flash.png)
 
-Flashrom's JEDEC ID match is ambiguous across several same-ID Macronix parts (`MX25L3205(A)`, `MX25L3205D/MX25L3208D`, `MX25L3206E/MX25L3208E`, `MX25L3273F`, `MX25L3233F/MX25L3273E`) — the marking read directly off the package (`MXIC MX 25L3206E`) is what confirms this is the right one. The resulting `Firmware.bin` is 4,194,304 bytes (4 MB), matching the chip's rated 32 Mbit capacity exactly.
-
 ### 4.2 Unpacking with Binwalk
+
+With a raw copy of the range extender's flash memory, the next step was to unpack it with binwalk and extract all of the files of interest:
 
 ```bash
 binwalk -e Firmware.bin
 ```
 
-<details markdown="1">
-<summary>binwalk output</summary>
-
-```bash
-user@computer:~/workspace/wifi-range-extender$ binwalk -e Firmware.bin 
-
-DECIMAL       HEXADECIMAL     DESCRIPTION
---------------------------------------------------------------------------------
-4800          0x12C0          LZMA compressed data, properties: 0x5D, dictionary size: 8388608 bytes, uncompressed size: 60736 bytes
-75800         0x12818         LZMA compressed data, properties: 0x5D, dictionary size: 8388608 bytes, uncompressed size: 3013896 bytes
-206872        0x32818         LZMA compressed data, properties: 0x5D, dictionary size: 8388608 bytes, uncompressed size: 3150932 bytes
-1147408       0x118210        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 131072 bytes
-1183726       0x120FEE        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 131072 bytes
-1216939       0x1291AB        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 51058 bytes
-1245184       0x130000        Squashfs filesystem, little endian, version 4.0, compression:lzma, size: 937770 bytes, 562 inodes, blocksize: 131072 bytes, created: 2038-03-18 13:58:24
-2227283       0x21FC53        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 95888 bytes
-2253386       0x22624A        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 126612 bytes
-2302428       0x2321DC        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 129642 bytes
-2318917       0x236245        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 96192 bytes
-2347629       0x23D26D        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 119076 bytes
-2369187       0x2426A3        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 128426 bytes
-2391407       0x247D6F        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 22492 bytes
-2395924       0x248F14        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 130782 bytes
-2415824       0x24DCD0        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 122637 bytes
-2433754       0x2522DA        LZMA compressed data, properties: 0x5D, dictionary size: 131072 bytes, uncompressed size: 125789 bytes
-```
-
-</details>
+Binwalk picked apart the LZMA-compressed sections and successfully carved out a squashfs v4.0 root filesystem from the image:
 
 ![Binwalk output](/assets/img/posts/wifi-range-extender/firmware-extraction/firmware-unpacking-binwalk.png)
 
-Partition layout confirmed on-device via `mount`:
+With the firmware image extracted, the partition layout was clear from the structure itself:
 
 ```
 mtd0: boot loader + config + linux kernel   (1.19 MB)
@@ -247,7 +210,7 @@ mtd1: squashfs root filesystem              (2.81 MB, read-only)
 
 ## 5. Finding the Backdoor — Root Password in `/etc/passwd`
 
-With the root filesystem extracted, `/etc/passwd` was the first thing worth checking — and it didn't disappoint:
+With the root filesystem extracted, `/etc/passwd` was the first thing worth checking given the device had a telnet port open, and to my surprise, it appeared that each password hash was commented above each hash in plaintext:
 
 ```bash
 cd _Firmware.bin.extracted/squashfs-root/etc
@@ -267,16 +230,15 @@ root:$1$jIXk4Ylr$yNICbEAgdBBE3/9vYAZHj1:0:0:root:/:/bin/sh
 nobody:x:0:0:nobody:/:/dev/null
 ```
 
-> This file is basically a changelog of every root password this device has ever shipped with. The active line is the uncommented one in the middle — but two older, superseded root entries are still sitting there, commented out, each with its plaintext password left directly above it: `WN523N2-B344` (current) and `123456` (an older build). Whatever tool generates this file writes the plaintext next to the hash every time the password changes, and never cleans up the old lines. `cat /etc/passwd` is the entire attack.
-{: .prompt-danger }
-
-The plaintext for the active line was already sitting right there, but it's worth cracking it independently rather than trusting a comment blindly. The hash is `$1$` (md5crypt):
+Rather than speculating that these comments were in fact the plaintext passwords, hashcat was used to crack the password hashes with the discovered strings: 
 
 ```bash
 echo '$1$jIXk4Ylr$yNICbEAgdBBE3/9vYAZHj1' > hash.txt
 printf 'WN523N2-B344\n123456\n' > candidates.txt
 hashcat -m 500 -a 0 hash.txt candidates.txt
 ```
+
+The following output demonstrates that the comment above the first hash in /etc/passwd was, in fact, the correct plaintext password:
 
 ```
 $1$jIXk4Ylr$yNICbEAgdBBE3/9vYAZHj1:WN523N2-B344
@@ -287,7 +249,7 @@ Hash.Mode........: 500 (md5crypt, MD5 (Unix), Cisco-IOS $1$ (MD5))
 Recovered........: 1/1 (100.00%) Digests
 ```
 
-Confirmed independently of the comment:
+The above output independently confirms that comment in `/etc/passwd` is in fact the plaintext password for the device:
 
 ```
 root / WN523N2-B344
@@ -296,6 +258,10 @@ root / WN523N2-B344
 ---
 
 ## 6. Gaining Root Shell
+
+With the root password for the device found, the next natural step was to test it against the device.
+
+After resoldering the SPI flash memory and reconnecting to the device over WiFi, the following command was run to connect to its telnet port:
 
 ```bash
 telnet 192.168.11.1
@@ -345,9 +311,9 @@ That's the risk with hardware like this: it's not a zero-day, it's not clever �
 
 | Finding | Fix |
 |---------|-----|
-| Root password hash + plaintext left in `/etc/passwd` | Never write plaintext credentials to disk once hashed — not in the same file, not commented out, not anywhere |
+| Root password hash + plaintext left in `/etc/passwd` | Never write plaintext credentials to disk — not in the same file, not commented out, not anywhere |
 | Superseded credentials left in the file across builds | Strip old/commented entries from any file shipped in production firmware |
-| Telnet enabled by default with a hardcoded root account | Disable telnet by default, or require a physical reset-button press to enable it |
+| Telnet enabled by default with a hardcoded root account | Disable telnet by default. |
 
 ### 8.2 What's Not in This Post
 
