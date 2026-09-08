@@ -5,7 +5,6 @@ date: 2026-04-19
 categories: [Security Research, Hardware]
 tags: [firmware, iot, embedded, reverse-engineering, arm]
 mermaid: true
-author: "Cameron Smith"
 image:
   path: /assets/img/posts/XM68-remote-shell/blog/xm68-camera.jpg
   alt: XM68 dual-lens PTZ security camera

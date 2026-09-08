@@ -5,7 +5,6 @@ date: 2026-06-13
 categories: [Security Research, Hardware]
 tags: [firmware, iot, embedded, reverse-engineering, arm, backdoor]
 mermaid: true
-author: "Cameron Smith"
 image:
   path: /assets/img/posts/v380-pro-back-door/V380-PRO.avif
   alt: V380 Pro IP camera

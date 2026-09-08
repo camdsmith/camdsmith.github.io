@@ -5,7 +5,6 @@ date: 2026-07-12 12:00:00 +1000
 categories: [Security Research, Hardware]
 tags: [firmware, iot, embedded, reverse-engineering, mips, realtek]
 mermaid: true
-author: "Cameron Smith"
 image:
   path: /assets/img/posts/wifi-range-extender/blog/aliexpress-listing.png
   alt: "AliExpress listing photo advertising this range extender as WiFi 6, dual-band, 300M"
