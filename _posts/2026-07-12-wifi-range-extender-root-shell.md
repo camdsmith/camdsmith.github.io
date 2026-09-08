@@ -23,7 +23,10 @@ This post is a short one: cheap, no-name IoT hardware like this often ships with
 2. [Reconnaissance](#2-reconnaissance)
 3. [Device Teardown & Chip Identification](#3-device-teardown--chip-identification)
    - [3.1 Physical Teardown](#31-physical-teardown)
-   - [3.2 Chip Identification](#32-chip-identification)
+   - [3.2 PCB Overview](#32-pcb-overview)
+   - [3.3 Front of Board](#33-front-of-board)
+   - [3.4 Rear of Board](#34-rear-of-board)
+   - [3.5 Chip Identification](#35-chip-identification)
 4. [Firmware Extraction](#4-firmware-extraction)
    - [4.1 Reading the Flash](#41-reading-the-flash)
    - [4.2 Unpacking with Binwalk](#42-unpacking-with-binwalk)
@@ -138,21 +141,21 @@ The following section outlines how the device can be torn down to its main PCB.
 
 ![Main board fully removed from housing](/assets/img/posts/wifi-range-extender/teardown/004_board_out.jpg)
 
-### PCB overview
+### 3.2 PCB Overview
 
-### Front of Board
+### 3.3 Front of Board
 
 The four ICs of interest — SoC, DRAM, WiFi radio, and flash — are highlighted on the top of the board:
 
 ![Top of the main PCB with the four key ICs highlighted](/assets/img/posts/wifi-range-extender/teardown/005_top_board.jpg)
 
-### Rear of Board
+### 3.4 Rear of Board
 
 The reverse side is largely bare — just RJ45 shielding, a thermal pad under the SoC, and a couple of LEDs:
 
 ![Bottom of the main PCB](/assets/img/posts/wifi-range-extender/teardown/006_bottom_board.jpg)
 
-### 3.2 Chip Identification
+### 3.5 Chip Identification
 
 The following table outlines each chip on the board and their function:
 
